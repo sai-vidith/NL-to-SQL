@@ -1,209 +1,98 @@
-# Nexus — Enterprise NL-to-SQL Analytics Platform
+# Nexus
 
-Nexus is a production-grade, conversational intelligence platform that allows corporate analysts and business executives to query enterprise data warehouses using plain natural language. Nexus compiles intent structures, generates dialect-correct SQL code, validates the queries for database security compliance, and charts visual summaries.
+Ask a database a question in plain English. Nexus writes the SQL, runs it safely, and **tells you when it is not sure** instead of handing you a confident wrong number.
 
----
+![One question, three readings side by side](docs/unsure.png)
 
-## 🌟 Key Features
+It works with any SQLite or PostgreSQL database, and with CSV files you drop in. The schema is read from the live database, so there is nothing to describe by hand.
 
-*   **Conversational Chat Workspace**: Intuitive ChatGPT-like interface that allows multi-turn queries, table rendering, and dynamic data exploration.
-*   **Dual LLM Engine Support**: Primary intelligence powered by **Google Gemini 2.5 Flash** for rapid, structured SQL generation, with secondary fallback support for open-source LLMs (e.g. **Qwen-Coder**, **Llama-3**) via the **Hugging Face Inference API**.
-*   **Resilient Vector Store (RAG)**: Integrates vector embeddings (Google or Hugging Face sentence-transformers) with **PostgreSQL pgvector** to dynamically fetch schema contexts and select few-shot prompt examples.
-*   **AST Safety Validation**: Utilizes **SQLGlot AST Parsing** to inspect generated queries before execution. Blocks all mutating commands (INSERT, DELETE, UPDATE, DROP, ALTER) to enforce read-only safety.
-*   **Dynamic Visualizations**: Integrated with **Recharts (Frontend)** and **Matplotlib (Telegram)** to auto-recommend and render Bar, Line, Pie, and Doughnut charts.
-*   **Omnichannel Delivery**: Complete feature set exposed via a **Web Dashboard**, an automated **Telegram Bot Interface** (with push chart exports), and a structured **REST API**.
-*   **Role-Based Access Control (RBAC)**: Fine-grained security layers distinguishing Admin, Analyst, and Viewer permissions.
+## Why
 
----
+An AI that writes SQL is easy to build and hard to trust. A wrong query does not crash. It returns a tidy table with the wrong number in it, and the person who asked usually cannot read the SQL to notice. So most of the work here went into three questions: can a bad query do harm, does the app know when it might be wrong, and how often is it actually right?
 
-## 📐 System Architecture
+In the picture, an open model was asked about revenue in the sample shop. One reading counts completed payments. Another adds up everything ordered, including orders that were later cancelled or refunded. Both queries are valid SQL, and they differ by lakhs of rupees.
 
-```text
-                               ┌────────────────────────────────┐
-                               │       Clients: Web / Bot       │
-                               └───────────────┬────────────────┘
-                                               │ (JWT Auth / REST)
-                                               ▼
-                              ┌──────────────────────────────────┐
-                              │    Gateway Layer (FastAPI)       │
-                              └────────────────┬─────────────────┘
-                                               │
-                                               ▼
-                              ┌──────────────────────────────────┐
-                              │    Orchestration (QueryService)  │
-                              └────────────────┬─────────────────┘
-                                               │
-             ┌─────────────────────────┼─────────────────────────┐
-             ▼                         ▼                         ▼
-┌────────────────────────┐┌────────────────────────┐┌────────────────────────┐
-│   Intent Classifier    ││    Schema Retriever    ││     SQL Generator      │
-│  (Gemini / HuggingFace)││  (pgvector Search)     ││ (Gemini / Qwen-Coder)  │
-└────────────────────────┘└────────────────────────┘└────────────────────────┘
-             │                         │                         │
-             └─────────────────────────┼─────────────────────────┘
-                                               │
-                                               ▼
-                              ┌──────────────────────────────────┐
-                              │  AST Safety Filter (SQLGlot)     │
-                              └────────────────┬─────────────────┘
-                                               │ (Only SELECTs permitted)
-                                               ▼
-                              ┌──────────────────────────────────┐
-                              │   Read-Only Connection Pool      │
-                              └────────────────┬─────────────────┘
-                                               │
-                                               ▼
-                              ┌──────────────────────────────────┐
-                              │    Matplotlib / Recharts         │
-                              │     (Visual Summarization)       │
-                              └──────────────────────────────────┘
+## How it works
+
+```mermaid
+flowchart LR
+    Q[Question] --> T[Pick the tables]
+    T --> W[Write the query<br/>3 times]
+    W --> G[Guard: parse and check]
+    G -->|refused| F[Send the reason back once]
+    F --> G
+    G --> R[(Run, read-only)]
+    R --> C{Same answer?}
+    C -->|not all| M[Write 2 more]
+    M --> G
+    C --> V[Review against<br/>the question]
+    V -->|most agree and<br/>review accepts| A[Answer]
+    V -->|otherwise| U[Not sure:<br/>show the readings]
+    U -->|you pick one| K[Remember it]
 ```
 
----
+1. **Read the schema.** Tables, keys, comments, the values that short text columns hold, and which columns are mostly empty. The last two matter because models guess how a value is spelled and pick columns that look right but hold nothing.
+2. **Pick tables.** For large databases, a word search (BM25) finds the tables a question is about, then follows foreign keys to add the join tables nobody names.
+3. **Write it more than once.** Three versions, and two more if those disagree. Versions count as the same when they return the same answer, not when the SQL looks alike.
+4. **Check and run.** See Safety below. A failed query goes back to the model once, with the reason.
+5. **Review.** The model compares the finished queries with the question. An answer is shown as settled only when at least 60% of versions agree and the review picks the same one.
+6. **When unsure, ask.** The readings appear side by side with their differences highlighted. Those lines are read from the SQL itself, not written by the model. The one you pick is remembered for next time.
 
-## 🚀 Quick Start Guide
+Charts are chosen by a rule from the shape of the result. The model sees the question, the schema, a few sample values from text columns, and any earlier queries. It never sees result rows.
 
-### Prerequisites
-*   Node.js (v20+) & npm
-*   Python (v3.11+)
-*   Docker & Docker Compose
+## How often is it right?
 
-### Option A: Local Containerized Run (Recommended)
-This runs the entire stack (FastAPI Backend, React Frontend, PostgreSQL with pgvector, and Redis cache) using a single command:
+Measured on 83 questions from [BIRD Mini-Dev](https://huggingface.co/datasets/birdsql/bird_mini_dev), a public benchmark over 11 real databases, with a small open model (gpt-oss-20b, low reasoning) running on a 4-core CPU:
 
-1. Create a `.env` file in the root directory:
-   ```env
-   GEMINI_API_KEY=your_gemini_api_key_here
-   HUGGINGFACE_API_KEY=your_huggingface_api_key_here
-   TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
-   ```
-2. Build and launch the containers:
-   ```bash
-   docker-compose up --build
-   ```
-3. Open `http://localhost` in your browser to access the dashboard.
+| | Right |
+| --- | --- |
+| The model's first query, used as is | 46 of 83 (55%) |
+| Always show the answer most versions agree on | 51 of 83 (61%) |
+| **When Nexus gives an answer** | **41 of 57 (72%)** |
 
----
+For the other 26 questions Nexus said it was not sure. The right answer was among the readings it showed in 16 of them. Forcing an answer there would have been right only 10 times.
 
-### Option B: Local Developer Mode
+So it is wrong less often, but not never: 16 of the 57 answers it stood behind did not match the benchmark. The sample is small, so treat each percentage as give or take about 10 points. A larger model should score higher, but that has not been measured here. Method, saved queries and what changed between runs: [backend/bench](backend/bench/README.md).
 
-#### 1. Setup Backend
-1. Navigate to the backend folder:
-   ```bash
-   cd backend
-   ```
-2. Create and activate a Python virtual environment:
-   ```bash
-   python -m venv venv
-   .\venv\Scripts\activate   # Windows
-   source venv/bin/activate  # macOS/Linux
-   ```
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Configure `.env` and start the server:
-   ```bash
-   uvicorn app.main:app --reload --port 8000
-   ```
+Table picking alone, with all 11 databases merged into one of 75 tables: 12 tables sent, and every table the query needs is among them for 468 of 500 questions (94%).
 
-#### 2. Setup Frontend
-1. Navigate to the frontend folder:
-   ```bash
-   cd frontend
-   ```
-2. Install npm packages:
-   ```bash
-   npm install
-   ```
-3. Start the Vite development server:
-   ```bash
-   npm run dev
-   ```
+## Safety
 
----
+Each layer is meant to stop a harmful query on its own:
 
-## 🔌 Database Connection & Setup
+| Layer | What it does |
+| --- | --- |
+| Parser ([guard.py](backend/nexus/guard.py)) | One `SELECT` only, checked on the syntax tree. Blocks writes hidden inside `WITH`, system tables, and functions that read files, sleep or open connections. A query that does not parse is refused. |
+| Connection ([databases.py](backend/nexus/databases.py)) | SQLite opens read-only behind an allow-list of actions. PostgreSQL runs in a read-only transaction. Both stop after 10 seconds and 1,000 rows. |
+| You | Give Nexus a database user that only has `SELECT` rights. |
 
-To connect Nexus to your own target database, configure the connection strings in your environment variables.
+SQL you edit by hand goes through the same checks.
 
-### 1. Update Connection Settings (`.env`)
-Create or edit your `.env` file (e.g., `backend/.env`) to declare connection drivers. By default, Nexus operates using a self-custodial local SQLite database, meaning your schemas, bookmarks, and logs are saved privately in your local environment.
-```env
-# Read-write connection (Nexus metadata, logs, and user schemas stored locally)
-DATABASE_URL=sqlite+aiosqlite:///./nexus.db
+## Run it
 
-# Or use private remote PostgreSQL:
-# DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/nlsql
-```
-*Note: Nexus uses `aiosqlite` for SQLite and `asyncpg` for PostgreSQL in SQLAlchemy connection strings for asynchronous database interactions.*
+With Docker:
 
-### 2. Configure Database Privileges (PostgreSQL)
-Ensure your read-only user only has SELECT rights on target tables:
-```sql
-GRANT CONNECT ON DATABASE nlsql TO readonly_user;
-GRANT USAGE ON SCHEMA public TO readonly_user;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO readonly_user;
-ALTER USER readonly_user SET statement_timeout = '10000'; -- 10s query limit
+```bash
+cp backend/.env.example backend/.env   # add a Groq key (free tier) or point it at Ollama
+docker compose up --build              # http://localhost:8000
 ```
 
----
+Without Docker, with Python 3.12+ and Node 22+:
 
-## 🔒 Security Precautions
+```bash
+cd frontend && npm install && npm run build
+cd ../backend && pip install -r requirements.txt
+uvicorn nexus.api:app --factory        # http://localhost:8000
+```
 
+A sample shop database is built on first start, and its three starter questions work without any AI key. To add your own databases, set `NEXUS_DATABASES` in `backend/.env`. Before putting it on the internet, set `NEXUS_PASSWORD`.
 
-*   **Read-Only Database Pool**: Always run client queries against a separate database connection pool configured with a user that has restricted `SELECT` privileges. Never run generated queries using the main write-enabled database user.
-*   **Enforce Statement Timeouts**: Set `statement_timeout` (e.g. 5-10 seconds) on the read-only user to prevent complex generated queries (e.g., massive cross-joins) from blocking database threads.
-*   **AST Safety Validation**: Keep the AST safety check enabled. Gemini or Hugging Face models can occasionally generate mutating commands if prompted cleverly (Prompt Injection); SQLGlot ensures only `SELECT` structures reach the database.
-*   **Result Set Row Limits**: Always cap execution output rows (e.g., `LIMIT 1000`) on the database side to avoid memory overflow on large tables.
+Tests: `cd backend && pip install -r requirements-dev.txt && python -m pytest`. Set `TEST_POSTGRES_URL` to include PostgreSQL, as the GitHub checks do.
 
----
+## Limits
 
-## 💡 How to Use Efficiently
-
-*   **Few-Shot Prompt Training**: Keep the `few_shot_examples` database table populated. When users ask questions, pgvector searches for similar historical questions and feeds their validated SQL queries into the LLM context. This increases accuracy from 70% to 95%+.
-*   **Cache Utilization**: Frequent or identical dashboard queries are cached in Redis. Leverage this by keeping caching active for standard monthly/weekly business metric views.
-*   **Clear Schema Definitions**: Keep column descriptions in the database comments or schema metadata table detailed. The AI utilizes these semantic definitions (e.g. "active status indicates order ship date is not null") to select correct tables.
-
----
-
-## 🔄 Real-Time Schema Synchronization
-
-## 🔄 Real-Time Schema Synchronization
-
-To ensure the agent responds instantly to live database catalog updates (such as newly added tables or altered columns), Nexus implements a real-time **Schema Watcher** service:
-*   Calculates a cryptographic hash of the active system catalog (`information_schema` tables/columns).
-*   Runs during query orchestration to dynamically verify structural consistency.
-*   Automatically invalidates outdated schema embedding caches when catalog changes are detected.
-
-For conceptual design architecture detailing how Nexus handles large-scale legacy database schema mappings using OS Virtual Memory Paging, Merkle Trees, and OOP Virtual Proxies, see the [Legacy System Summarization Guide](backend/docs/legacy_db_summarization.md).
-
----
-
-## ⚡ In-Memory RAM Execution Engine
-
-For startups requiring sub-millisecond query execution on legacy transactional records without constant network overhead, Nexus supports **In-Memory RAM Database Execution**:
-*   **Opt-in Acceleration**: Toggle `ENABLE_IN_MEMORY_DB=true` inside `.env`.
-*   **Database Isolation**: At startup, Nexus reads business schema metadata, sets up an in-memory SQLite sandbox (`sqlite+aiosqlite:///:memory:`), and copies metrics into system RAM.
-*   **Blazing Speeds**: Client queries execute directly against memory buffers, avoiding cloud database disk latency.
-
----
-
-## 🔒 Single-User Secure Proxy Architecture
-
-Nexus is specifically engineered for single-users (e.g. startup founders, business owners, or independent developers) who need to access their database metrics securely from anywhere without exposing database credentials or raw database ports directly to the public internet.
-
-*   **API Shielding Proxy**: The database is hosted inside a private VPC or firewall. Only the lightweight Nexus FastAPI backend is exposed to the internet via proxy. All client interactions go through the API, keeping raw database login info protected.
-*   **HttpOnly Cookie Authentication**: Instead of storing sensitive authentication tokens inside `localStorage` (which is vulnerable to Cross-Site Scripting or XSS attacks), Nexus uses **HttpOnly Cookies** with `SameSite=Lax` configuration. The tokens are sent to and verified by the backend automatically and cannot be accessed via client-side javascript.
-*   **Intelligent Query Cache Memory**: Most frequently queried questions (e.g. weekly KPIs, sales statistics) are saved inside an in-memory query cache dictionary. If the database schema watcher detects DDL catalog changes, the cache is instantly invalidated to prevent serving stale data.
-
----
-
-## ⚠️ Potential Bottlenecks & Design Trade-offs
-
-*   **LLM Translation Latency**: Query translation using Gemini or Hugging Face Inference API takes roughly ~1.5 seconds. For real-time applications requiring millisecond responses, caching frequent metrics is critical.
-*   **Neon Serverless Waking Delay**: If using Neon PostgreSQL free tier, the database compute node suspends after 5 minutes of inactivity. The first query after suspension incurs a cold start waking latency of ~2-3 seconds. Consider **Supabase** or **Render** options for permanent compute nodes.
-*   **Vector Dimensionality Match**: Fallback Hugging Face embedding models must be selected carefully to match the pgvector 768-dimension schema metadata table column restrictions.
-*   **RAM Limits**: In-memory database mode is limited by the server's available RAM. Suitable for databases under 5GB.
-
-
+- Agreement is a useful signal, not proof. A model can make the same mistake every time.
+- Five versions and a review cost more than one call: about four to six model calls per question.
+- Uploaded files can be opened by everyone who can open the app. There are no user accounts.
+- PostgreSQL support covers the `public` schema. MySQL is not supported.
+- Every question is treated as answerable. If the data is not in the database, Nexus may still try.
