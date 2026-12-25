@@ -102,6 +102,7 @@ def test_a_database_that_cannot_open_does_not_stop_the_app(start):
 
 
 def test_settings_from_the_environment():
-    c = load({"NEXUS_DATABASES": "Sales=postgresql://u:p@h/db?a=b;Old=sqlite:///x.db", "GROQ_API_KEY": "k"})
+    c = load({"NEXUS_DATABASES": "Sales=postgresql://u:p@h/db?a=b;Old=sqlite:///x.db", "GROQ_API_KEY": "k", "LLM_EXTRA": '{"a": 1}'})
     assert c.databases == {"Sales": "postgresql://u:p@h/db?a=b", "Old": "sqlite:///x.db"}
+    assert c.model.extra == {"a": 1}
     assert "groq.com" in c.model.base_url and load({}).model is None

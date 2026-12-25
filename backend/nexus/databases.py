@@ -86,6 +86,7 @@ class SQLite:
         con = self._open()
         try:
             con.set_authorizer(self._authorise)
+            con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 20_000_000)  # one value cannot fill the memory
             start = time.perf_counter()
             con.set_progress_handler(lambda: time.perf_counter() - start > timeout, 20_000)
             cur = con.execute(sql)

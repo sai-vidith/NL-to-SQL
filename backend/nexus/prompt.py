@@ -60,7 +60,8 @@ def review(messages: list[dict], options: list[tuple[str, str]]) -> list[dict]:
         {
             "role": "user",
             "content": "Check these queries strictly against the question: the right tables and joins, every "
-            "condition and no extra ones, the right thing counted, the columns asked for. Do not write a new query. "
+            "condition and no extra ones, the right thing counted, nothing asked for left out. An extra helpful column, "
+            "column names, order and rounding do not matter. Do not write a new query. "
             "Reply with two lines and nothing else.\nLine 1: the number of the query that answers the question "
             "exactly, or 0 if none does.\nLine 2: the reason in under 20 plain words.",
         },

@@ -34,6 +34,11 @@ def test_a_runaway_query_is_stopped(shop):
     assert time.time() - start < 2
 
 
+def test_one_huge_value_is_stopped(shop):
+    with pytest.raises(QueryFailed):
+        shop.run("SELECT printf('%.*c', 900000000, 'x')", 10, 5)
+
+
 def test_long_results_are_cut_and_say_so(shop):
     r = shop.run("SELECT id FROM orders", 10, 5)
     assert len(r.rows) == 10 and r.truncated

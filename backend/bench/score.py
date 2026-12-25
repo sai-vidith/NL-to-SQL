@@ -24,11 +24,8 @@ from .generate import load
 MAX_ROWS = 100_000
 
 
-def replay(job: tuple[dict, dict, str]) -> dict:
-    """Run the saved queries for one question and work out what each policy would have answered."""
-    question, saved, folder = job
-    db = connect(str(Path(folder) / question["db_id"] / f"{question['db_id']}.sqlite"))
-    gold = set(db.run(question["SQL"], MAX_ROWS, 60).rows)
+def rerun(db, saved: dict) -> list[Attempt]:
+    """Run the saved queries again, so that only the SQL has to be kept on disk."""
     attempts, seen = [], {}
     for a in saved["attempts"]:
         attempt = Attempt(sql=a["sql"], problems=a["problems"])
@@ -41,6 +38,15 @@ def replay(job: tuple[dict, dict, str]) -> dict:
                     seen[a["sql"]] = (None, "")
             attempt.result, attempt.key = seen[a["sql"]]
         attempts.append(attempt)
+    return attempts
+
+
+def replay(job: tuple[dict, dict, str]) -> dict:
+    """Run the saved queries for one question and work out what each policy would have answered."""
+    question, saved, folder = job
+    db = connect(str(Path(folder) / question["db_id"] / f"{question['db_id']}.sqlite"))
+    gold = set(db.run(question["SQL"], MAX_ROWS, 60).rows)
+    attempts = rerun(db, saved)
 
     def right(result) -> bool:
         return result is not None and set(result.rows) == gold

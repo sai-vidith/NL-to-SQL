@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,11 +26,12 @@ class Config:
 
 
 def model_from(env: dict[str, str]) -> Model | None:
+    extra = json.loads(env.get("LLM_EXTRA") or "{}")
     if env.get("LLM_BASE_URL"):
-        return Model(env["LLM_BASE_URL"], env.get("LLM_MODEL", "default"), env.get("LLM_API_KEY", ""), timeout=300)
+        return Model(env["LLM_BASE_URL"], env.get("LLM_MODEL", "default"), env.get("LLM_API_KEY", ""), timeout=300, extra=extra)
     for key, (url, name) in _PROVIDERS.items():
         if env.get(key):
-            return Model(url, env.get("LLM_MODEL") or name, env[key])
+            return Model(url, env.get("LLM_MODEL") or name, env[key], extra=extra)
     return None
 
 
