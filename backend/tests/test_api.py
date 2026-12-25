@@ -41,7 +41,7 @@ def test_starters_work_without_a_model(start):
 def test_agreed_answer(start):
     c = start(Scripted(ALL, ALL, ALL))
     steps = ask(c, "How many orders are there?")
-    assert [s.get("step") for s in steps[:-1]] == ["tables", "attempt", "attempt", "attempt"]
+    assert [s.get("step") for s in steps[:-1]] == ["tables", "attempt", "attempt", "attempt", "review"]
     assert steps[-1]["status"] == "agreed" and steps[-1]["readings"][0]["result"]["rows"] == [[2400]]
     assert c.get(f"/api/databases/{SAMPLE}/history").json()[0]["votes"] == 3
 

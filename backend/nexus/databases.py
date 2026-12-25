@@ -15,6 +15,7 @@ from .schema import Column, ForeignKey, Schema, Table
 
 MAX_VALUES = 12  # a text column with at most this many distinct values has all of them listed
 MAX_VALUE_LENGTH = 40
+SAMPLE_ROWS = 20_000  # look at the first rows only, so that opening a very large table stays quick
 
 
 class QueryFailed(Exception):
@@ -130,21 +131,33 @@ class SQLite:
         fks = [ForeignKey(r[3], r[2], r[4] or "") for r in con.execute(f"PRAGMA foreign_key_list({q})")]
         rows = con.execute(f"SELECT count(*) FROM {q}").fetchone()[0]
         keys = {f.column.lower() for f in fks}
+        self._empty_shares(con, q, cols)
         for c in cols:
             if c.pk or c.name.lower() in keys or not any(k in c.type for k in ("CHAR", "TEXT", "CLOB")) and c.type:
                 continue
             cq = '"' + c.name.replace('"', '""') + '"'
-            # Look at the first rows only, so that opening a very large table stays quick.
-            sample = f"(SELECT {cq} AS v FROM {q} LIMIT 20000)"
+            sample = f"(SELECT {cq} AS v FROM {q} LIMIT {SAMPLE_ROWS})"
             found = con.execute(
                 f"SELECT v FROM {sample} WHERE v IS NOT NULL GROUP BY v ORDER BY count(*) DESC, v LIMIT {MAX_VALUES + 1}"
             ).fetchall()
             values = _shorten([r[0] for r in found])
             if len(found) <= MAX_VALUES:
-                c.values, c.values_complete = values, rows <= 20000 and len(values) == len(found)
+                c.values, c.values_complete = values, rows <= SAMPLE_ROWS and len(values) == len(found)
             else:
                 c.values = values[:3]
         return Table(name, cols, fks, rows)
+
+
+    @staticmethod
+    def _empty_shares(con: sqlite3.Connection, table: str, cols: list[Column]) -> None:
+        # In groups, because SQLite limits how many columns one query may return.
+        for i in range(0, len(cols), 500):
+            group = cols[i : i + 500]
+            names = ['"' + c.name.replace('"', '""') + '"' for c in group]
+            counts = ", ".join(f"count(NULLIF({n}, ''))" for n in names)
+            total, *filled = con.execute(f"SELECT count(*), {counts} FROM (SELECT * FROM {table} LIMIT {SAMPLE_ROWS})").fetchone()
+            for c, n in zip(group, filled):
+                c.empty = 1 - n / total if total else 0.0
 
 
 class Postgres:
@@ -230,18 +243,27 @@ class Postgres:
 
         for t in tables.values():
             keys = {f.column for f in t.foreign_keys}
+            if t.columns:
+                counts = s.SQL(", ").join(s.SQL("count({})").format(s.Identifier(c.name)) for c in t.columns)
+                total, *filled = con.execute(
+                    s.SQL("SELECT count(*), {} FROM (SELECT * FROM {} LIMIT {}) x").format(
+                        counts, s.Identifier(t.name), s.Literal(SAMPLE_ROWS)
+                    )
+                ).fetchone()
+                for c, n in zip(t.columns, filled):
+                    c.empty = 1 - n / total if total else 0.0
             for c in t.columns:
                 if c.pk or c.name in keys or (t.name, c.name) not in text_columns:
                     continue
                 found = con.execute(
                     s.SQL(
-                        "SELECT v::text FROM (SELECT {c} AS v FROM {t} LIMIT 20000) x WHERE v IS NOT NULL "
+                        "SELECT v::text FROM (SELECT {c} AS v FROM {t} LIMIT {m}) x WHERE v IS NOT NULL "
                         "GROUP BY v ORDER BY count(*) DESC, v::text LIMIT {n}"
-                    ).format(c=s.Identifier(c.name), t=s.Identifier(t.name), n=s.Literal(MAX_VALUES + 1))
+                    ).format(c=s.Identifier(c.name), t=s.Identifier(t.name), n=s.Literal(MAX_VALUES + 1), m=s.Literal(SAMPLE_ROWS))
                 ).fetchall()
                 values = _shorten([r[0] for r in found])
                 if len(found) <= MAX_VALUES:
                     c.values = values
-                    c.values_complete = (t.rows or 0) <= 20000 and len(values) == len(found)
+                    c.values_complete = (t.rows or 0) <= SAMPLE_ROWS and len(values) == len(found)
                 else:
                     c.values = values[:3]

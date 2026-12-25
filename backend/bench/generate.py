@@ -20,7 +20,7 @@ import httpx
 
 from nexus import prompt
 from nexus.databases import connect
-from nexus.engine import Attempt, Settings, group, write_and_run
+from nexus.engine import Attempt, Settings, group, look_again, write_and_run
 from nexus.llm import Model
 from nexus.schema import pick_tables, render
 
@@ -93,6 +93,8 @@ async def main() -> None:
             best = group(tries)
             if not best or best[0].votes < len(tries):
                 tries += await versions(len(tries), s.second_round)
+                best = group(tries)
+            review = await look_again(model, messages, best) if best else None
             if any(x.model_down for x in tries):
                 print(q["question_id"], "skipped, model error:", tries[0].problems, flush=True)
                 return
@@ -101,6 +103,7 @@ async def main() -> None:
                 "db_id": q["db_id"],
                 "seconds": round(time.time() - t, 1),
                 "tables": [x.name for x in tables],
+                "review": review,
                 "attempts": [{"sql": x.sql, "ok": x.result is not None, "problems": x.problems} for x in tries],
             }
             with out.open("a") as f:

@@ -16,6 +16,7 @@ def test_schema_is_read_from_the_database(schema):
     assert (orders.foreign_keys[0].column, orders.foreign_keys[0].ref_table) == ("customer_id", "customers")
     status = orders.column("status")
     assert status.values_complete and "Delivered" in status.values
+    assert 0 < schema.table("customers").column("city").empty < 0.1
     assert not schema.table("customers").column("name").values_complete
 
 
@@ -71,7 +72,7 @@ def test_postgres():
     schema = db.read_schema()
     orders = schema.table("nx_orders")
     assert orders.column("id").pk and orders.column("amount").comment == "in rupees"
-    assert orders.foreign_keys[0].ref_table == "nx_people"
+    assert orders.foreign_keys[0].ref_table == "nx_people" and orders.column("id").empty == 0
     assert schema.table("nx_people").column("mood").values == ["happy"]
     assert schema.table("nx_people").column("Full Name").values == ["Asha Rao"]
     assert db.run("SELECT \"Full Name\" FROM nx_people WHERE \"Full Name\" LIKE 'Asha%'", 10, 5).rows == [("Asha Rao",)]

@@ -67,7 +67,7 @@ article > h2 { font-size: 20px; line-height: 1.3; letter-spacing: -.01em; margin
 .verdict.agreed b { color: var(--accent); }
 .verdict.unsure { background: var(--warn-soft); color: var(--ink); padding: 10px 12px; border-radius: 6px; }
 .verdict.unsure b { color: var(--warn); }
-.reason { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.reason { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .dots { display: inline-flex; gap: 4px; margin-right: 10px; vertical-align: 1px; }
 .dots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); }
 .dots i.on { background: var(--accent); }

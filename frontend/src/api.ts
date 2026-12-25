@@ -23,12 +23,15 @@ export interface Answer {
   tries: number
   tables: string[]
   message: string
+  /** The second look: which reading it chose, 1-based, or 0 for none of them. */
+  review: { picked: number; reason: string } | null
 }
 
 export type Progress =
   | { step: 'tables'; tables: string[]; of: number }
   | { step: 'attempt'; done: number; ok: boolean; problems: string[] }
   | { step: 'more' }
+  | { step: 'review' }
 
 export interface Status {
   model: string | null

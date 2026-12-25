@@ -19,14 +19,15 @@ interface Turn {
 function Working({ progress }: { progress: Progress[] }) {
   const attempts = progress.filter((p) => p.step === 'attempt')
   const more = progress.some((p) => p.step === 'more')
+  const review = progress.some((p) => p.step === 'review')
   const fixed = attempts.filter((a) => a.problems.length > 0).length
   return (
     <div className="working" role="status">
       <span className="dots" aria-hidden="true">
         {Array.from({ length: more ? 5 : 3 }, (_, i) => <i key={i} className={i < attempts.length ? 'on' : 'wait'} />)}
       </span>
-      {more ? 'The first versions did not agree, so it is writing more.' : 'Writing the query a few times to compare the answers.'}
-      {fixed > 0 && ` ${fixed} had to be corrected.`}
+      {review ? 'Checking the answer against your question.' : more ? 'The first versions did not agree, so it is writing more.' : 'Writing the query a few times to compare the answers.'}
+      {fixed > 0 && !review && ` ${fixed} had to be corrected.`}
     </div>
   )
 }
@@ -155,7 +156,7 @@ export default function App() {
           {turns.length === 0 && (
             <div className="start">
               <h2>Ask {current || 'your database'} a question</h2>
-              <p>Nexus writes the query more than once and compares the answers. When they do not match, it tells you and shows you the choices.</p>
+              <p>Nexus writes the query more than once and compares the answers, then checks the result against your question. When something does not match, it tells you and shows you the choices.</p>
               {details && details.starters.length > 0 && (
                 <ul>{details.starters.map((s) => <li key={s}><button className="starter" onClick={() => ask(s)}>{s}</button></li>)}</ul>
               )}

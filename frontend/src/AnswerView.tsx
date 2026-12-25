@@ -31,12 +31,13 @@ function Verdict({ answer }: { answer: Answer }) {
         {votes === answer.tries
           ? `The AI wrote this query ${votes} times and got the same answer each time.`
           : `${votes} of ${answer.tries} versions gave this answer.`}
+        {answer.review && ' A second check found it fits your question.'}
       </p>
     )
   return (
     <p className="verdict unsure">
       {dots}
-      <b>Not sure.</b> {answer.readings.length > 1 ? 'Your question can be read in more than one way. Pick the one you meant.' : `Only ${votes} of ${answer.tries} versions worked, so check this one.`}
+      <b>Not sure.</b> {answer.readings.length > 1 ? 'The versions did not settle on one answer. Pick the one you meant.' : votes < answer.tries ? `Only ${votes} of ${answer.tries} versions worked, so check this one.` : 'Every version gave this answer, but a second check did not accept it.'}
     </p>
   )
 }
@@ -114,6 +115,12 @@ export function AnswerView({ database, answer, followsOn, onSettled }: Props) {
             )
           })}
         </div>
+        {answer.review && (
+          <p className="hint">
+            {answer.review.picked ? `The second check preferred reading ${answer.review.picked}: ` : 'The second check accepted none of these: '}
+            {answer.review.reason}
+          </p>
+        )}
         <p className="hint">Highlighted lines are where the readings differ. If none of them fits, ask again with more detail.</p>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
@@ -128,6 +135,7 @@ export function AnswerView({ database, answer, followsOn, onSettled }: Props) {
       ) : (
         <Verdict answer={answer} />
       )}
+      {answer.status === 'unsure' && answer.review?.picked === 0 && !saved && <p className="reason">The check said: {answer.review.reason}</p>}
       <ResultView key={chosen.sql} result={chosen.result} />
       {!followsOn && <div className="actions">
         {saved ? (

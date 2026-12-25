@@ -1,8 +1,9 @@
 """Question in, answer out, with an honest label on it.
 
 The model writes the query several times. Every version is checked and run, and versions that
-return the same answer are counted together. If enough of them agree, that is the answer. If they
-do not, Nexus says so and shows the two leading readings instead of quietly picking one.
+return the same answer are counted together. The model then reviews the finished queries against
+the question. When most versions agree and the review picks the same answer, that is the answer.
+Otherwise Nexus says it is not sure and shows the leading readings instead of quietly picking one.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ class Outcome:
     attempts: list[Attempt]
     tables: list[str]
     message: str = ""
+    review: tuple[int, str] | None = None  # the reading the review chose (0 for none) and why
 
 
 Tell = Callable[[dict], Awaitable[None]]
@@ -99,6 +101,21 @@ def group(attempts: list[Attempt]) -> list[Reading]:
     return [Reading(g[0].sql, g[0].result, len(g)) for g in ranked]
 
 
+def shape(result: Result) -> str:
+    n = len(result.rows)
+    rows = f"more than {n} rows" if result.truncated else "1 row" if n == 1 else f"{n} rows"
+    blank = ", all of it NULL" if n and is_blank(result) else ""
+    return f"{rows} with columns {', '.join(result.columns)}{blank}"
+
+
+async def look_again(model: Model, messages: list[dict], readings: list[Reading]) -> tuple[int, str] | None:
+    options = [(r.sql, shape(r.result)) for r in readings[:3]]
+    try:
+        return prompt.read_review(await model.chat(prompt.review(messages, options), 0.0), len(options))
+    except ModelError:
+        return None  # the answer still stands on the vote
+
+
 async def ask(
     model: Model,
     db: Database,
@@ -137,5 +154,11 @@ async def ask(
     if not readings:
         last = attempts[-1].problems[-1] if attempts and attempts[-1].problems else ""
         return Outcome("failed", [], attempts, names, last)
-    status = "agreed" if readings[0].votes / len(attempts) >= s.agree else "unsure"
-    return Outcome(status, readings, attempts, names)
+    await tell({"step": "review"})
+    review = await look_again(model, messages, readings)
+    return Outcome(verdict(readings, len(attempts), review, s), readings, attempts, names, review=review)
+
+
+def verdict(readings: list[Reading], tries: int, review: tuple[int, str] | None, s: Settings) -> str:
+    agreed = readings[0].votes / tries >= s.agree
+    return "agreed" if agreed and (review is None or review[0] == 1) else "unsure"

@@ -195,6 +195,7 @@ def create_app(config: Config) -> FastAPI:
             "tries": tries,
             "tables": out.tables,
             "message": out.message,
+            "review": {"picked": out.review[0], "reason": out.review[1]} if out.review else None,
         }
 
     @app.post("/api/databases/{name}/ask", dependencies=guarded)
@@ -213,7 +214,7 @@ def create_app(config: Config) -> FastAPI:
                     store.add_question(name, question, "confirmed", known, 1, 1)
                     reading = reading_json(known, result, 1, src.schema.dialect)
                     await send({"type": "answer", "status": "confirmed", "question": question, "readings": [reading],
-                                "tries": 1, "tables": [], "message": ""})  # fmt: skip
+                                "tries": 1, "tables": [], "message": "", "review": None})  # fmt: skip
                     return
             if config.model is None:
                 await send({"type": "error", "message": "No AI model is set up yet. Add GROQ_API_KEY to backend/.env and restart. The sample questions work without one."})  # fmt: skip

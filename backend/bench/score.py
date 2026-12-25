@@ -12,11 +12,12 @@ from __future__ import annotations
 import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor
+from itertools import combinations
 from pathlib import Path
 
 from nexus.compare import answer_key
 from nexus.databases import QueryFailed, connect
-from nexus.engine import Attempt, Settings, group
+from nexus.engine import Attempt, Settings, group, verdict
 
 from .generate import load
 
@@ -44,6 +45,17 @@ def replay(job: tuple[dict, dict, str]) -> dict:
     def right(result) -> bool:
         return result is not None and set(result.rows) == gold
 
+    def holds(result) -> bool:
+        """The right answer is there, possibly beside extra columns such as the number used to rank."""
+        if result is None or not gold:
+            return right(result)
+        width = len(next(iter(gold)))
+        extra = len(result.columns) - width
+        if not 0 <= extra <= 3:
+            return False
+        rows = result.rows
+        return any({tuple(r[i] for i in pick) for r in rows} == gold for pick in combinations(range(len(result.columns)), width))
+
     s = Settings()
     used = attempts[: s.first_round]
     readings = group(used)
@@ -59,7 +71,10 @@ def replay(job: tuple[dict, dict, str]) -> dict:
         "voted": bool(readings) and right(readings[0].result),
         "votes": votes,
         "tries": len(used),
-        "agreed": bool(readings) and votes / len(used) >= s.agree,
+        "voted_holds": bool(readings) and holds(readings[0].result),
+        "review": saved["review"][0] if saved.get("review") else None,
+        "by_vote": bool(readings) and votes / len(used) >= s.agree,
+        "agreed": bool(readings) and verdict(readings, len(used), saved.get("review"), s) == "agreed",
         "in_top3": any(right(r.result) for r in readings[:3]),
     }
 
@@ -91,23 +106,21 @@ def main() -> None:
     print("  Voting over 3 to 5 versions", share(rows, "voted"))
     for level in ("simple", "moderate", "challenging"):
         print(f"    {level:<24} ", share([r for r in rows if r["difficulty"] == level], "voted"))
-    agreed = [r for r in rows if r["agreed"]]
-    unsure = [r for r in rows if not r["agreed"]]
-    print("\nWhat the app does")
-    print(f"  Answers                     {len(agreed)}/{len(rows)} = {100 * len(agreed) / len(rows):.1f}%")
-    print("    of those, right          ", share(agreed, "voted"))
-    print(f"  Says it is not sure         {len(unsure)}/{len(rows)}")
-    print("    leading reading right    ", share(unsure, "voted"))
-    print("    right one among the shown", share(unsure, "in_top3"))
-    print("\nBy how many versions agreed")
-    for tries, votes in sorted({(r["tries"], r["votes"]) for r in rows}, key=lambda t: -t[1] / t[0]):
-        print(f"  {votes} of {tries}                     ", share([r for r in rows if (r["tries"], r["votes"]) == (tries, votes)], "voted"))
-    good = [r["votes"] / r["tries"] for r in rows if r["voted"]]
-    bad = [r["votes"] / r["tries"] for r in rows if not r["voted"]]
-    if good and bad:
-        auroc = sum((g > b) + 0.5 * (g == b) for g in good for b in bad) / (len(good) * len(bad))
-        print(f"\nHow well agreement separates right from wrong (AUROC, 0.5 is a coin flip): {auroc:.2f}")
-    print(f"Model calls per question: {sum(r['tries'] for r in rows) / len(rows):.1f} plus fixes")
+    print("    allowing extra columns   ", share(rows, "voted_holds"))
+
+    def policy(name: str, key: str) -> None:
+        yes, no = [r for r in rows if r[key]], [r for r in rows if not r[key]]
+        print(f"\n{name}")
+        print("  Gives an answer            ", share(rows, key))
+        print("    right                    ", share(yes, "voted"))
+        print("    allowing extra columns   ", share(yes, "voted_holds"))
+        print(f"  Says it is not sure         {len(no)}")
+        print("    would have been right    ", share(no, "voted"))
+        print("    right one among the shown", share(no, "in_top3"))
+
+    policy("Vote only", "by_vote")
+    policy("Vote and review (what the app does)", "agreed")
+    print(f"\nModel calls per question: {sum(r['tries'] + 1 for r in rows) / len(rows):.1f} plus fixes")
 
 
 if __name__ == "__main__":

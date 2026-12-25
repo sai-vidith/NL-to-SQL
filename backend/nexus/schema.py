@@ -22,6 +22,7 @@ class Column:
     comment: str = ""
     values: list[str] = field(default_factory=list)
     values_complete: bool = False  # True when `values` is every distinct value in the column
+    empty: float = 0.0  # share of rows with nothing in this column
 
 
 @dataclass
@@ -89,6 +90,8 @@ def render(schema: Schema, tables: list[Table] | None = None) -> str:
         for c in t.columns:
             line = f"  {quote(c.name, d)} {c.type}".rstrip() + (" PRIMARY KEY" if c.pk else "") + ","
             notes = [c.comment] if c.comment else []
+            if c.empty >= 0.5:  # real databases are full of columns that look right and hold almost nothing
+                notes.append(f"{min(99, int(c.empty * 100)) if c.empty < 1 else 100}% empty")
             if c.values:
                 shown = ", ".join("'" + v.replace("'", "''") + "'" for v in c.values)
                 notes.append(("values: " if c.values_complete else "e.g. ") + shown)

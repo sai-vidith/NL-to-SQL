@@ -9,8 +9,10 @@ _ENGINE = {"sqlite": "SQLite", "postgres": "PostgreSQL"}
 _RULES = """You write one {engine} query that answers a question about the database below.
 
 Rules:
-- Return exactly the columns the question asks for, in the order it asks, and nothing extra.
+- Return exactly the columns the question asks for, in the order it asks, and nothing extra. Asked "which
+  shop sold the most", return the shop only, not the amount used to rank it.
 - Use only tables and columns that appear in the schema. Copy text values exactly as listed.
+- Do not rely on a column marked mostly empty when a join gives the same thing.
 - Use real division when a ratio, average or percentage is asked for.
 - Leave NULLs out of rankings such as highest or lowest.
 - Only SELECT. Never change data.
@@ -45,6 +47,36 @@ def build(
         {"role": "system", "content": _RULES.format(engine=_ENGINE[engine], schema=schema_text)},
         {"role": "user", "content": user},
     ]
+
+
+def review(messages: list[dict], options: list[tuple[str, str]]) -> list[dict]:
+    """Ask for a second look at the finished queries. `options` holds each query and the shape of its result.
+
+    Only the shape is sent (row count, column names, whether it came back blank), never the rows.
+    """
+    shown = "\n\n".join(f"Query {i}\n```sql\n{sql}\n```\nReturned {shape}." for i, (sql, shape) in enumerate(options, 1))
+    return messages + [
+        {"role": "assistant", "content": shown},
+        {
+            "role": "user",
+            "content": "Check these queries strictly against the question: the right tables and joins, every "
+            "condition and no extra ones, the right thing counted, the columns asked for. Do not write a new query. "
+            "Reply with two lines and nothing else.\nLine 1: the number of the query that answers the question "
+            "exactly, or 0 if none does.\nLine 2: the reason in under 20 plain words.",
+        },
+    ]
+
+
+_VERDICT = re.compile(r"^\W*(?:line 1\W+)?(?:query\s*)?(\d)\b[^\n]*\n*(.*)", re.S | re.I)
+
+
+def read_review(text: str, options: int) -> tuple[int, str] | None:
+    """(chosen number, reason), or None when the reply does not follow the format."""
+    m = _VERDICT.match(text.strip())
+    if not m or int(m.group(1)) > options:
+        return None
+    reason = re.sub(r"^line 2\W+", "", m.group(2).strip(), flags=re.I)
+    return int(m.group(1)), " ".join(reason.split())[:200]
 
 
 def repair(messages: list[dict], sql: str, problem: str) -> list[dict]:
