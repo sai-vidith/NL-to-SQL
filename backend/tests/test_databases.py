@@ -36,7 +36,7 @@ def test_a_runaway_query_is_stopped(shop):
 
 def test_one_huge_value_is_stopped(shop):
     with pytest.raises(QueryFailed):
-        shop.run("SELECT printf('%.*c', 900000000, 'x')", 10, 5)
+        shop.run("SELECT zeroblob(900000000)", 10, 5)
 
 
 def test_long_results_are_cut_and_say_so(shop):
